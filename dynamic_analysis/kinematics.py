@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from visualizer import quad_visualizer
+from visualizer import omega_plots, quad_visualizer, taus_omegas_plots, taus_plots
 from quadruped import Quadruped
 from trajectory import gait_planner
 
@@ -52,11 +52,9 @@ if __name__ == '__main__':
     assert max_error < tolerance, f"Max error ({max_error}) exceeded limit: ({tolerance})"
 
    
-    fig, axes = plt.subplots(3,1) 
-    axes[0].plot(t, taus[:,0,0])
-    axes[1].plot(t, taus[:,0,1])
-    axes[2].plot(t, taus[:,0,2])
-
+    taus_plots(taus=taus,t=t)
+    taus_omegas_plots(taus=taus,omegas=thetas_dot)
+    omega_plots(omegas=thetas_dot,t=t)
     anim = quad_visualizer(cordinates=cordinates,targets=targets,W=W,dt=dt,L=L,z0=z0)
     plt.show()
 
