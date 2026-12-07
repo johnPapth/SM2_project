@@ -139,12 +139,12 @@ class Leg3D:
         return [rot1,u1,omega1,alpha1,aJ1,aG1,rJ1,rG1,rot12,u2,omega2,alpha2,aJ2,aG2,rJ2,rG2,rot123,u3,omega3,alpha3,aJ3,aG3,rJ3,rG3]
 
 
-    def inverse_dynamics(self,F_grf,forward_pass):
+    def inverse_dynamics(self,F_grf,forward_pass,gravity=np.array([0,0,-9.81])):
         rot1,u1,omega1,alpha1,aJ1,aG1,rJ1,rG1,rot2,u2,omega2,alpha2,aJ2,aG2,rJ2,rG2,rot3,u3,omega3,alpha3,aJ3,aG3,rJ3,rG3 = forward_pass
         I_G1 = rot1 @ self.I_G1_local @ rot1.T
         I_G2 = rot2 @ self.I_G2_local @ rot2.T
         I_G3 = rot3 @ self.I_G3_local @ rot3.T
-        g = np.array([0,0,-9.81])
+        g = gravity
 
         F_23 = self.m3*aG3 - self.m3*g - F_grf
         M_23 = I_G3 @ alpha3 + np.cross(omega3, I_G3 @ omega3) - np.cross(rJ3 - rG3,F_grf) -  np.cross(-rG3,F_23)
