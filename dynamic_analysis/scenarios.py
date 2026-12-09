@@ -17,7 +17,7 @@ class Simulation_results(NamedTuple):
     moments: np.ndarray #[Nm] shape (N,4,3,3) (body frame)
     thetas_dot: np.ndarray #[rad/s]  shape (N,4,3) 
     t: np.ndarray #[s]  shape (N) 
-    cordinates: np.ndarray #[m] shape (N,4,4,3) 
+    coordinates: np.ndarray #[m] shape (N,4,4,3) 
     targets: np.ndarray #[m] shape (N,4,3) 
     W: float #[m]
     L: float #[m]
@@ -27,7 +27,8 @@ class Simulation_results(NamedTuple):
 #AXIS CONVENTION: +x forward, +y left, +z up
 
 def _run_scenario(targets_contacts,gravity = None, l1=0.1, l2=0.4, l3=0.4, W=0.60, L=1.0, T=1, N=200):
-    if gravity is None: gravity = np.array([0,0,-9.81])
+    if gravity is None: 
+        gravity = np.array([0,0,-9.81])
     z0 = 0.85*(l2+l3) #Standing height
     quad = Quadruped(W=W,L=L,l1=l1,l2=l2,l3=l3,knee_signs=(1,1,1,1))
     max_phi = 1
@@ -36,14 +37,14 @@ def _run_scenario(targets_contacts,gravity = None, l1=0.1, l2=0.4, l3=0.4, W=0.6
     thetas = np.empty((N,4, 3))
     contacts = np.empty((N,4),dtype=bool)
     acceleration = np.zeros((N,3))
-    cordinates = np.empty((N,4, 4 ,3))
+    coordinates = np.empty((N,4, 4 ,3))
     total_time = max_phi*T
     dt = total_time/N
     t = phis * T
     for i in range(N):
         targets[i],contacts[i],acceleration[i] = targets_contacts(i,phis,quad,z0)
         thetas[i] = quad.inverse_kinematics(targets[i])
-        cordinates[i] = quad.forward_kinematics(thetas[i])
+        coordinates[i] = quad.forward_kinematics(thetas[i])
 
     thetas_unwrapped = np.unwrap(thetas,axis=0)
     thetas_dot = np.gradient(thetas_unwrapped , dt, axis=0)
@@ -56,20 +57,20 @@ def _run_scenario(targets_contacts,gravity = None, l1=0.1, l2=0.4, l3=0.4, W=0.6
     for i in range(N):
         taus[i], forces[i], moments[i] = quad.inverse_dynamics(contacts=contacts[i], thetas=thetas[i], thetas_dot=thetas_dot[i], thetas_dot_dot=thetas_dot_dot[i],gravity=gravity-acceleration[i])
 
-    foot_errors = np.linalg.norm(targets - cordinates[:, :, 3, :], axis=-1)  # shape (N, 4)
+    foot_errors = np.linalg.norm(targets - coordinates[:, :, 3, :], axis=-1)  # shape (N, 4)
     max_error = np.max(foot_errors)
 
     tolerance = 10**-10
     assert max_error < tolerance, f"Max error ({max_error}) exceeded limit: ({tolerance})"
     
-    return Simulation_results(taus=taus,forces=forces,moments=moments,thetas_dot= thetas_dot,t= t,cordinates= cordinates,targets= targets,W= W,L= L,z0= z0,dt= dt)
+    return Simulation_results(taus=taus,forces=forces,moments=moments,thetas_dot= thetas_dot,t= t,coordinates= coordinates,targets= targets,W= W,L= L,z0= z0,dt= dt)
 
 #=====SCENARIOS=====
 # leg_idx = 0,1,2,3 -> FL,FR,RL,RR
 # Joints, 0->hip abduction/adduction, 1->hip flexion/extension, 2-> knee flexion/extension
 
 # The highlighted scenarios return a Simulation_results object including information on all 4 legs of the quadruped as well as basic dimensions
-# Worth noting that in trot_walk and elevation loads are distributed evenly amongst the 4 legs, whereas in trot_walk_incline and staircase legs of leg_idx=2,3 and leg_idx=0 receive "Critical loads" accordingly.
+# Worth noting that in trot_walk and elevation loads are distributed evenly amongst the 4 legs, whereas in trot_walk_incline and staircase legs of leg_idx=2,3 and leg_idx=0 receive "Critical loads" respectively.
 
 def trot_walk(v=0.75, l1=0.1, l2=0.4, l3=0.4, W=0.60, L=1.0, T=0.5, beta=0.5, H=0.1, N=200):
     return _run_scenario(
@@ -103,7 +104,7 @@ if __name__ == '__main__':
     taus_plots(taus=trot_walk_results.taus,t=trot_walk_results.t,leg_idx=0)
     taus_omegas_plots(taus=trot_walk_results.taus,omegas=trot_walk_results.thetas_dot,leg_idx=0)
     omega_plots(omegas=trot_walk_results.thetas_dot,t=trot_walk_results.t,leg_idx=0)
-    anim = quad_visualizer(cordinates=trot_walk_results.cordinates,targets=trot_walk_results.targets,W=trot_walk_results.W,dt=trot_walk_results.dt,L=trot_walk_results.L,z0=trot_walk_results.z0)
+    anim = quad_visualizer(coordinates=trot_walk_results.coordinates,targets=trot_walk_results.targets,W=trot_walk_results.W,dt=trot_walk_results.dt,L=trot_walk_results.L,z0=trot_walk_results.z0)
     plt.show()
 
 

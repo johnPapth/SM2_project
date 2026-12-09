@@ -41,17 +41,19 @@ class Quadruped:
         return np.array([self.legs[i].inverse_kinematics(local_targets[i],self.knee_signs[i]) for i in range(4)]) 
 
     def inverse_dynamics(self,contacts,thetas,thetas_dot,thetas_dot_dot,gravity):
-        if contacts.shape != (4,): raise ValueError("Wrong contacts shape")
-        forward_pass = [self.legs[i].forward_pass(thetas[i], thetas_dot[i], thetas_dot_dot[i]) for i in range(4)]
+        if contacts.shape != (4,): 
+            raise ValueError("Wrong contacts shape")
         
+        forward_pass = [self.legs[i].forward_pass(thetas[i], thetas_dot[i], thetas_dot_dot[i]) for i in range(4)]
         grounded_legs = contacts.sum()
+
         if grounded_legs != 0:
             links_inertia = sum(self.legs[i].m1*forward_pass[i].aG1 + self.legs[i].m2*forward_pass[i].aG2 + self.legs[i].m3*forward_pass[i].aG3 for i in range(4))
             F_grf_x = links_inertia[0] - (self.M_core+self.legs_mass)*gravity[0]
             F_grf_y = links_inertia[1] - (self.M_core+self.legs_mass)*gravity[1]
             F_grf_z = links_inertia[2] - (self.M_core+self.legs_mass)*gravity[2]
             n_front = contacts[0].astype(int) + contacts[1].astype(int)
-            n_rear = contacts[2] + contacts[3].astype(int)
+            n_rear = contacts[2].astype(int) + contacts[3].astype(int)
             if n_front > 0 and n_rear > 0:
                 link_moments_to_frame = np.zeros((3,))
                 for i in range(4):
@@ -64,17 +66,20 @@ class Quadruped:
                 r_FR = contacts[1] * (self.hip_offsets[1]+forward_pass[1].rJ1 + forward_pass[1].rJ2 + forward_pass[1].rJ3)
                 r_F = (r_FL + r_FR) / n_front
 
-
                 r_RL = contacts[2] * (self.hip_offsets[2]+forward_pass[2].rJ1 + forward_pass[2].rJ2 + forward_pass[2].rJ3)
                 r_RR = contacts[3] * (self.hip_offsets[3]+forward_pass[3].rJ1 + forward_pass[3].rJ2 + forward_pass[3].rJ3)
                 r_R = (r_RL + r_RR) / n_rear
+                
                 if F_grf_z<=0:
                     raise ValueError("Negative F_grf_z")
+                
                 x = F_grf_x/F_grf_z
                 a = (r_F[2]*x - r_F[0])
                 b = (r_R[2]*x - r_R[0])
+
                 if a==b:
                     raise ValueError("Division by 0. (a - b = 0)")
+                
                 F_RZ = (a*F_grf_z + link_moments_to_frame[1])/(a - b)
                 F_FZ = F_grf_z - F_RZ
                 F_FX = F_FZ * x

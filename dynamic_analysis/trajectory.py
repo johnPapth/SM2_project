@@ -16,10 +16,9 @@ _GAIT_PHASES = {"trot": (0.0, 0.5, 0.5, 0.0)}
 def foot_trajectory(phi = 0,v = 0.75, T = 0.6, beta = 0.5, H = 0.1, z0 = 0.68, y0 = 0.1):
     if not np.isfinite(phi):
         raise ValueError("Phi is not a number")
-    
     phi = phi % 1
-    if phi == 1: phi = 0
-
+    if phi == 1: 
+        phi = 0
     if beta <= 0 or beta >=1:
         raise ValueError(f"Beta is out of bounds beta:{beta}")
     if T <= 0:
@@ -65,12 +64,13 @@ def gait_planner(hip_offsets,gait = 'trot',phi=0,v = 0.75, T = 0.6, beta = 0.5, 
 
 def elevate(hip_offsets,phi,T,z0,h0=0.2, y0 = 0.1):
     if T <= 0:
-            raise ValueError(f"T is out of bounds T:{T}")
+        raise ValueError(f"T is out of bounds T:{T}")
     if hip_offsets.shape != (4,3):
-            raise ValueError("Incorrect hip_offsets shape.")
+        raise ValueError("Incorrect hip_offsets shape.")
     if not np.isfinite(phi):
-            raise ValueError("Phi is not a number")
-    if phi <0 or phi > 1: raise ValueError("Phi must be between 0 and 1.")
+        raise ValueError("Phi is not a number")
+    if phi <0 or phi > 1: 
+        raise ValueError("Phi must be between 0 and 1.")
 
     y0_signs = (1,-1,1,-1)
     targets = np.empty((4,3))
@@ -87,10 +87,11 @@ def elevate(hip_offsets,phi,T,z0,h0=0.2, y0 = 0.1):
 
 def stair_single_leg_climber(hip_offsets,phi,z0,h0=0.4, y0 = 0.1): #h0 is the height from the frame to the staircase
     if hip_offsets.shape != (4,3):
-            raise ValueError("Incorrect hip_offsets shape.")
+        raise ValueError("Incorrect hip_offsets shape.")
     if not np.isfinite(phi):
-            raise ValueError("Phi is not a number")
-    if phi <0 or phi > 1: raise ValueError("Phi must be between 0 and 1.")
+        raise ValueError("Phi is not a number")
+    if phi <0 or phi > 1: 
+        raise ValueError("Phi must be between 0 and 1.")
     x_end = h0/2
     y0_signs = (1,-1,1,-1)
     targets = np.empty((4,3))

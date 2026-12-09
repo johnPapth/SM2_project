@@ -3,30 +3,30 @@ from .geometry_tools import rot_matrix_x, rot_matrix_y
 from typing import NamedTuple
 
 class Forward_pass(NamedTuple): 
-    rot1: np.ndarray;
-    u1: np.ndarray;
-    omega1: np.ndarray;
-    alpha1: np.ndarray;
-    aJ1: np.ndarray;
-    aG1: np.ndarray;
-    rJ1: np.ndarray;
-    rG1: np.ndarray;
-    rot12: np.ndarray;
-    u2: np.ndarray;
-    omega2: np.ndarray;
-    alpha2: np.ndarray;
-    aJ2: np.ndarray;
-    aG2: np.ndarray;
-    rJ2: np.ndarray;
-    rG2: np.ndarray;
-    rot123: np.ndarray;
-    u3: np.ndarray;
-    omega3: np.ndarray;
-    alpha3: np.ndarray;
-    aJ3: np.ndarray;
-    aG3: np.ndarray;
-    rJ3: np.ndarray;
-    rG3: np.ndarray;
+    rot1: np.ndarray
+    u1: np.ndarray
+    omega1: np.ndarray
+    alpha1: np.ndarray
+    aJ1: np.ndarray
+    aG1: np.ndarray
+    rJ1: np.ndarray
+    rG1: np.ndarray
+    rot12: np.ndarray
+    u2: np.ndarray
+    omega2: np.ndarray
+    alpha2: np.ndarray
+    aJ2: np.ndarray
+    aG2: np.ndarray
+    rJ2: np.ndarray
+    rG2: np.ndarray
+    rot123: np.ndarray
+    u3: np.ndarray
+    omega3: np.ndarray
+    alpha3: np.ndarray
+    aJ3: np.ndarray
+    aG3: np.ndarray
+    rJ3: np.ndarray
+    rG3: np.ndarray
 
 class Leg3D:
     def __init__(self,leg:str,l1:float=0.1,l2:float=0.4,l3:float=0.4,m1:float=0.4,m2:float=0.4,m3:float=0.4,r1:float=0.03,r2:float=0.03,r3:float=0.03):
@@ -90,7 +90,7 @@ class Leg3D:
         eps = 1e-9
         subroot = y**2 + z**2 - self.l1**2
         if subroot < -eps:
-            raise ValueError("Out of reach foot cordinates")
+            raise ValueError("Out of reach foot coordinates")
         clamped_subroot = np.maximum(subroot, 0.0)
         theta1 = np.arctan2(z,y) + np.arctan2(np.sqrt(clamped_subroot),self.leg*self.l1)
         z_rotated = - y * np.sin(theta1) + z * np.cos(theta1)
@@ -101,7 +101,7 @@ class Leg3D:
     
         subroot = r_sq - C**2
         if subroot< -eps:
-            raise ValueError("Out of reach foot cordinates, or too close")
+            raise ValueError("Out of reach foot coordinates, or too close")
         clamped_subroot = np.maximum(subroot, 0.0)
         theta2 = np.arctan2(x,z_rotated) + np.arctan2(C, knee_sign*np.sqrt(clamped_subroot)) 
         theta3 = np.arctan2(-z_rotated - self.l2 * np.sin(theta2), x - self.l2 * np.cos(theta2)) - theta2
@@ -192,7 +192,10 @@ class Leg3D:
         )
 
 
-    def inverse_dynamics(self,F_grf,forward_pass,gravity=np.array([0,0,-9.81])):
+    def inverse_dynamics(self,F_grf,forward_pass,gravity):
+        if gravity is None: 
+                gravity = np.array([0,0,-9.81])
+                
         rot1,u1,omega1,alpha1,aJ1,aG1,rJ1,rG1,rot2,u2,omega2,alpha2,aJ2,aG2,rJ2,rG2,rot3,u3,omega3,alpha3,aJ3,aG3,rJ3,rG3 = forward_pass
         I_G1 = rot1 @ self.I_G1_local @ rot1.T
         I_G2 = rot2 @ self.I_G2_local @ rot2.T

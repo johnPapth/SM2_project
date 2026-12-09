@@ -26,7 +26,7 @@ def single_leg_test():
     phis = np.linspace(0,max_phi,N,endpoint=False)
     targets = np.empty((N, 3))
     thetas = np.empty((N, 3))
-    cordinates = np.empty((N, 4 ,3))
+    coordinates = np.empty((N, 4 ,3))
     total_time = max_phi*T
     dt = total_time/N
     t = phis * T
@@ -35,8 +35,8 @@ def single_leg_test():
     for i in range(N):
         targets[i] = foot_trajectory(phi=phis[i],v=v,z0=z0,y0=leg1.leg*leg1.l1, T=T, H=H,beta=beta)
         thetas[i] = leg1.inverse_kinematics(targets[i])
-        cordinates[i] = leg1.forward_kinematics(thetas[i])
-        max_error = max(np.linalg.norm(targets[i] - cordinates[i][3]),max_error)
+        coordinates[i] = leg1.forward_kinematics(thetas[i])
+        max_error = max(np.linalg.norm(targets[i] - coordinates[i][3]),max_error)
 
 
     tolerance = 10**-10
@@ -68,6 +68,6 @@ def single_leg_test():
     ax.plot_surface(X, Y, Z, alpha=0.2, color="black")
 
 
-    anim = FuncAnimation(fig_leg, update_leg, frames=N, fargs=(cordinates, artist), interval=17, blit=False)
+    anim = FuncAnimation(fig_leg, update_leg, frames=N, fargs=(coordinates, artist), interval=17, blit=False)
     plt.show()
     return

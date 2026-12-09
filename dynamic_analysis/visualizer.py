@@ -11,12 +11,12 @@ def update_quad(frame, cords, artists):
     return tuple(artists)
 
 
-def quad_visualizer(targets, cordinates , L , W, z0, dt):
+def quad_visualizer(targets, coordinates , L , W, z0, dt):
     N = targets.shape[0]
     if not isinstance(targets,np.ndarray) or targets.shape != (N, 4, 3):
         raise ValueError("Incorrect 'targets' input")
-    if not isinstance(cordinates,np.ndarray) or cordinates.shape != (N, 4 ,4, 3):
-        raise ValueError("Incorrect 'cordinates' input")
+    if not isinstance(coordinates,np.ndarray) or coordinates.shape != (N, 4 ,4, 3):
+        raise ValueError("Incorrect 'coordinates' input")
 
     
     delta_t_display=33.3 #30FPS
@@ -41,7 +41,7 @@ def quad_visualizer(targets, cordinates , L , W, z0, dt):
     
     active_frames = np.arange(0, N, max(1,int(round(k))))
     
-    return FuncAnimation(fig_quad, update_quad, frames=active_frames, fargs=(cordinates, artists), interval=delta_t_display, blit=False)
+    return FuncAnimation(fig_quad, update_quad, frames=active_frames, fargs=(coordinates, artists), interval=delta_t_display, blit=False)
 
 
 def taus_plots(taus,t,leg_idx=0):
