@@ -1,8 +1,8 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FuncAnimation
-from trajectory import foot_trajectory
-from leg_3d import Leg3D
+from .trajectory import foot_trajectory
+from .leg_3d import Leg3D
 
 
 def update_leg(frame, cords, artist):

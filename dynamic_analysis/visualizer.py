@@ -44,50 +44,50 @@ def quad_visualizer(targets, cordinates , L , W, z0, dt):
     return FuncAnimation(fig_quad, update_quad, frames=active_frames, fargs=(cordinates, artists), interval=delta_t_display, blit=False)
 
 
-def taus_plots(taus,t):
-    fig, axes = plt.subplots(3,1,figsize=(8,6),sharex=True) 
+def taus_plots(taus,t,leg_idx=0):
+    fig, axes = plt.subplots(3,1,figsize=(8,6),sharex=True,tight_layout=True) 
     axes[2].set_xlabel("Time t (s)")
-    rmss = np.sqrt(np.mean(taus[:,0,:]**2,axis=0))
-    max_ids = np.argmax(np.abs(taus[:,0,:]),axis=0)
+    rmss = np.sqrt(np.mean(taus[:,leg_idx,:]**2,axis=0))
+    max_ids = np.argmax(np.abs(taus[:,leg_idx,:]),axis=0)
     for i in range(3):
-        axes[i].plot(t, taus[:,0,i])
+        axes[i].plot(t, taus[:,leg_idx,i])
         axes[i].set_ylabel(f"Torque {i+1} (Nm)")
         axes[i].grid(True, alpha=0.3)
-        axes[i].axhline(taus[max_ids[i],0,i], color="r", linestyle="--", linewidth=1, label=f"Max: {taus[max_ids[i],0,i]:.1f} Nm")
+        axes[i].axhline(taus[max_ids[i],leg_idx,i], color="r", linestyle="--", linewidth=1, label=f"Max: {taus[max_ids[i],leg_idx,i]:.1f} Nm")
         axes[i].axhline(rmss[i], color="g", linestyle="--", linewidth=1, label=f"RMS: {rmss[i]:.1f} Nm")
         axes[i].legend()
         
 
     
-    fig.suptitle("Joint (reducer outputs) Torques Over Time", fontsize=14, fontweight="bold")
+    fig.suptitle(f"Joint (reducer outputs) Torques Over Time (Leg: {leg_idx})", fontsize=14, fontweight="bold")
 
-def taus_omegas_plots(taus,omegas):
+def taus_omegas_plots(taus,omegas,leg_idx=0):
     fig, axes = plt.subplots(3,1,figsize=(8,6),tight_layout=True) 
     omegas = omegas*30/np.pi
 
     for i in range(3):
-        axes[i].plot(np.abs(omegas[:,0,i]),np.abs( taus[:,0,i]))
+        axes[i].plot(np.abs(omegas[:,leg_idx,i]),np.abs( taus[:,leg_idx,i]))
         axes[i].set_ylabel(f"Torque {i+1} (Nm)")
         axes[i].set_xlabel(f"Omega {i+1} (RPM)")
         axes[i].grid(True, alpha=0.3)
 
     
-    fig.suptitle("Joint taus vs omegas", fontsize=14, fontweight="bold")
+    fig.suptitle(f"Joint taus vs omegas (Leg: {leg_idx})", fontsize=14, fontweight="bold")
 
-def omega_plots(omegas,t):
+def omega_plots(omegas,t,leg_idx=0):
     omegas = omegas*30/np.pi
-    fig, axes = plt.subplots(3,1,figsize=(8,6),sharex=True) 
+    fig, axes = plt.subplots(3,1,figsize=(8,6),sharex=True,tight_layout=True) 
     axes[2].set_xlabel("Time t (s)")
-    rmss = np.sqrt(np.mean(omegas[:,0,:]**2,axis=0))
-    max_ids = np.argmax(np.abs(omegas[:,0,:]),axis=0)
+    rmss = np.sqrt(np.mean(omegas[:,leg_idx,:]**2,axis=0))
+    max_ids = np.argmax(np.abs(omegas[:,leg_idx,:]),axis=0)
     for i in range(3):
-        axes[i].plot(t, omegas[:,0,i])
+        axes[i].plot(t, omegas[:,leg_idx,i])
         axes[i].set_ylabel(f"Omega {i+1} (RPM)")
         axes[i].grid(True, alpha=0.3)
-        axes[i].axhline(omegas[max_ids[i],0,i], color="r", linestyle="--", linewidth=1, label=f"Max: {omegas[max_ids[i],0,i]:.1f} RPM")
+        axes[i].axhline(omegas[max_ids[i],leg_idx,i], color="r", linestyle="--", linewidth=1, label=f"Max: {omegas[max_ids[i],leg_idx,i]:.1f} RPM")
         axes[i].axhline(rmss[i], color="g", linestyle="--", linewidth=1, label=f"RMS: {rmss[i]:.1f} RPM")
         axes[i].legend()
         
 
     
-    fig.suptitle("Joint omegas Over Time", fontsize=14, fontweight="bold")
+    fig.suptitle(f"Joint omegas Over Time (Leg: {leg_idx})", fontsize=14, fontweight="bold")

@@ -1,5 +1,32 @@
 import numpy as np
-from geometry_tools import rot_matrix_x, rot_matrix_y
+from .geometry_tools import rot_matrix_x, rot_matrix_y
+from typing import NamedTuple
+
+class Forward_pass(NamedTuple): 
+    rot1: np.ndarray;
+    u1: np.ndarray;
+    omega1: np.ndarray;
+    alpha1: np.ndarray;
+    aJ1: np.ndarray;
+    aG1: np.ndarray;
+    rJ1: np.ndarray;
+    rG1: np.ndarray;
+    rot12: np.ndarray;
+    u2: np.ndarray;
+    omega2: np.ndarray;
+    alpha2: np.ndarray;
+    aJ2: np.ndarray;
+    aG2: np.ndarray;
+    rJ2: np.ndarray;
+    rG2: np.ndarray;
+    rot123: np.ndarray;
+    u3: np.ndarray;
+    omega3: np.ndarray;
+    alpha3: np.ndarray;
+    aJ3: np.ndarray;
+    aG3: np.ndarray;
+    rJ3: np.ndarray;
+    rG3: np.ndarray;
 
 class Leg3D:
     def __init__(self,leg:str,l1:float=0.1,l2:float=0.4,l3:float=0.4,m1:float=0.4,m2:float=0.4,m3:float=0.4,r1:float=0.03,r2:float=0.03,r3:float=0.03):
@@ -136,7 +163,33 @@ class Leg3D:
         aJ3 = aJ2 + np.cross(alpha3,rJ3) + np.cross(omega3 , np.cross(omega3 ,rJ3))
 
         aG3 = aJ2 + np.cross(alpha3,rG3) + np.cross(omega3 , np.cross(omega3 ,rG3))
-        return [rot1,u1,omega1,alpha1,aJ1,aG1,rJ1,rG1,rot12,u2,omega2,alpha2,aJ2,aG2,rJ2,rG2,rot123,u3,omega3,alpha3,aJ3,aG3,rJ3,rG3]
+        
+        return Forward_pass(
+            rot1=rot1,
+            u1=u1,
+            omega1=omega1,
+            alpha1=alpha1,
+            aJ1=aJ1,
+            aG1=aG1,
+            rJ1=rJ1,
+            rG1=rG1,
+            rot12=rot12,
+            u2=u2,
+            omega2=omega2,
+            alpha2=alpha2,
+            aJ2=aJ2,
+            aG2=aG2,
+            rJ2=rJ2,
+            rG2=rG2,
+            rot123=rot123,
+            u3=u3,
+            omega3=omega3,
+            alpha3=alpha3,
+            aJ3=aJ3,
+            aG3=aG3,
+            rJ3=rJ3,
+            rG3=rG3,
+        )
 
 
     def inverse_dynamics(self,F_grf,forward_pass,gravity=np.array([0,0,-9.81])):
