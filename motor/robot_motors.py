@@ -17,27 +17,26 @@ U_BUS = 48.0
 T_AMB_MAX = 30.0
 T_WINDING_MAX = 120.0
 T_MISSION_HOURS = 3.0
+L_H_TOTAL = 2 * T_MISSION_HOURS * 365 * 5
 
-I_GEARBOX = 18.0
-ETA_GEARBOX = 0.90
+I_GEARBOX = np.array([10.154, 10.154, 10.500])
+ETA_GEARBOX = np.array([0.9646, 0.9646, 0.9682])
 
 DUTY_WEIGHTS = {
-    'trot_walk': 0.65,
-    'trot_walk_incline': 0.15,
-    'staircase': 0.05,
-    'elevation': 0.05,
-    'static_inspect': 0.10
+    'flat': 0.70,
+    'slope': 0.15,
+    'step': 0.05,
+    'stand': 0.10
 }
 
-SF_MIN = 1.15
 JOINTS = ['K1 (HAA)', 'K2 (HFE)', 'K3 (KFE)']
 
 
 sim_data = {
-    'trot_walk': trot_walk(),
-    'trot_walk_incline': trot_walk_incline(),
-    'elevation': elevation(),
-    'staircase': staircase()
+    'flat': trot_walk(),
+    'slope': trot_walk_incline(),
+    'step': staircase(),
+    'stand': elevation()
 }
 
 scen_T_rms = {}
@@ -59,9 +58,14 @@ for name, res in sim_data.items():
 
         t_rms[j] = rms_legs[worst_leg]
         t_pk[j] = np.max(np.abs(taus[:, :, j]))
-        n_mx[j] = np.max(omegas_rpm[:, :, j])
-        n_rm[j] = np.sqrt(np.mean(omegas_rpm[:, worst_leg, j] ** 2))
-        p_av[j] = np.mean(power[:, worst_leg, j])
+        if name == 'stand':
+            n_mx[j] = 0.0
+            n_rm[j] = 0.0
+            p_av[j] = 0.0
+        else:
+            n_mx[j] = np.max(omegas_rpm[:, :, j])
+            n_rm[j] = np.max(np.sqrt(np.mean(omegas_rpm[:, :, j] ** 2, axis=0)))
+            p_av[j] = np.mean(power[:, worst_leg, j])
 
     scen_T_rms[name] = t_rms
     scen_T_peak[name] = t_pk
@@ -69,19 +73,11 @@ for name, res in sim_data.items():
     scen_n_rms[name] = n_rm
     scen_P_avg[name] = p_av
 
-T_static = np.max(np.abs(sim_data['elevation'].taus[-1, :, :]), axis=0)
-
-T_out_rms = np.sqrt(
-    DUTY_WEIGHTS['trot_walk'] * scen_T_rms['trot_walk'] ** 2
-    + DUTY_WEIGHTS['trot_walk_incline'] * scen_T_rms['trot_walk_incline'] ** 2
-    + DUTY_WEIGHTS['staircase'] * scen_T_rms['staircase'] ** 2
-    + DUTY_WEIGHTS['elevation'] * scen_T_rms['elevation'] ** 2
-    + DUTY_WEIGHTS['static_inspect'] * T_static ** 2
-)
+T_out_rms = np.sqrt(sum(DUTY_WEIGHTS[s] * scen_T_rms[s] ** 2 for s in sim_data))
 T_out_peak = np.max(list(scen_T_peak.values()), axis=0)
 n_out_max = np.max(list(scen_n_max.values()), axis=0)
-n_out_rms = np.sqrt(sum(DUTY_WEIGHTS[s] * scen_n_rms[s] ** 2 for s in sim_data))
-P_out_avg = sum(DUTY_WEIGHTS[s] * scen_P_avg[s] for s in sim_data)
+n_out_rms = np.sqrt(sum(DUTY_WEIGHTS[s] * scen_n_rms[s] ** 2 for s in ('flat', 'slope', 'step')))
+P_out_avg = sum(DUTY_WEIGHTS[s] * scen_P_avg[s] for s in ('flat', 'slope', 'step'))
 
 
 T_m_rms = T_out_rms / (I_GEARBOX * ETA_GEARBOX)
@@ -89,11 +85,6 @@ T_m_peak = T_out_peak / (I_GEARBOX * ETA_GEARBOX)
 n_m_max = n_out_max * I_GEARBOX
 n_m_rms = n_out_rms * I_GEARBOX
 P_m_avg = P_out_avg / ETA_GEARBOX
-
-crit_j = int(np.argmax(T_m_rms))
-T_rms_design = np.max(T_m_rms)
-T_peak_design = np.max(T_m_peak)
-n_max_design = np.max(n_m_max)
 
 
 MOTOR_CATALOG = [
@@ -105,120 +96,146 @@ MOTOR_CATALOG = [
     {'model': 'TQ-RoboDrive ILM115x50', 'Pr': 790, 'Tr': 7.40, 'Tmax': 24.40, 'nmax': 1150, 'Ir': 26.6, 'kT': 0.281, 'RTT': 0.056, 'Dout': 115, 'Din': 74, 'Lax': 64.5, 'mass': 1.94, 'J': 6.60e-4, 'R_th': 0.85},
 ]
 
-motor = None
-for m in MOTOR_CATALOG:
-    I_rms_test = T_rms_design / m['kT']
-    ke_test = (2.0 / np.sqrt(3.0)) * m['kT']
-    U_req = ke_test * (n_max_design * 2 * np.pi / 60.0) + (np.sqrt(3.0) / 2.0) * I_rms_test * m['RTT']
-    P_loss = 0.75 * (I_rms_test ** 2) * m['RTT'] + 0.03 * m['Pr'] * (n_m_rms[crit_j] / m['nmax'])
-    T_wind = T_AMB_MAX + P_loss * m['R_th']
 
-    if (m['Tr'] >= SF_MIN * T_rms_design and
-        m['Tmax'] >= SF_MIN * T_peak_design and
-        m['nmax'] >= SF_MIN * n_max_design and
-        U_req <= U_BUS and
-        T_wind <= T_WINDING_MAX):
-        motor = m
-        break
+def select_motor(t_rms_req, t_peak_req, n_max_req, n_rms_req):
+    for m in MOTOR_CATALOG:
+        i_rms_t = t_rms_req / m['kT']
+        ke_t = (2.0 / np.sqrt(3.0)) * m['kT']
+        u_req = ke_t * (n_max_req * 2 * np.pi / 60.0) + (np.sqrt(3.0) / 2.0) * i_rms_t * m['RTT']
+        p_loss = 0.75 * (i_rms_t ** 2) * m['RTT'] + 0.03 * m['Pr'] * (n_rms_req / m['nmax'])
+        t_wind = T_AMB_MAX + p_loss * m['R_th']
 
-if motor is None:
-    raise RuntimeError("Δεν βρέθηκε κατάλληλος κινητήρας. Αυξήστε το I_GEARBOX.")
+        if (m['Tr'] >= t_rms_req and
+            m['Tmax'] >= 1.10 * t_peak_req and
+            m['nmax'] >= 1.15 * n_max_req and
+            u_req <= U_BUS and
+            t_wind <= T_WINDING_MAX):
+            return m
+    raise RuntimeError("Δεν βρέθηκε κατάλληλος κινητήρας στον κατάλογο.")
 
-I_rms = T_m_rms / motor['kT']
-I_peak = T_m_peak / motor['kT']
-P_loss_joints = 0.75 * (I_rms ** 2) * motor['RTT'] + 0.03 * motor['Pr'] * (n_m_rms / motor['nmax'])
-T_winding = T_AMB_MAX + P_loss_joints * motor['R_th']
+
+motor_hip = select_motor(max(T_m_rms[0], T_m_rms[1]), max(T_m_peak[0], T_m_peak[1]), max(n_m_max[0], n_m_max[1]), max(n_m_rms[0], n_m_rms[1]))
+motor_knee = select_motor(T_m_rms[2], T_m_peak[2], n_m_max[2], n_m_rms[2])
+motors = [motor_hip, motor_hip, motor_knee]
+
+I_rms = np.array([T_m_rms[j] / motors[j]['kT'] for j in range(3)])
+I_peak = np.array([T_m_peak[j] / motors[j]['kT'] for j in range(3)])
+P_loss_joints = np.array([
+    0.75 * (I_rms[j] ** 2) * motors[j]['RTT'] + 0.03 * motors[j]['Pr'] * (n_m_rms[j] / motors[j]['nmax'])
+    for j in range(3)
+])
+T_winding = np.array([T_AMB_MAX + P_loss_joints[j] * motors[j]['R_th'] for j in range(3)])
 
 P_elec_12 = 4.0 * np.sum(P_m_avg + P_loss_joints)
 P_total_avg = P_elec_12 + 70.0
 E_batt_Wh = (P_total_avg * T_MISSION_HOURS) / 0.85
 m_batt_kg = E_batt_Wh / 180.0
+m_motors_12 = 8.0 * motor_hip['mass'] + 4.0 * motor_knee['mass']
 
 
-print("\n" + "=" * 68)
-print(f"  ΕΠΙΛΕΓΜΕΝΟΣ ΚΙΝΗΤΗΡΑΣ (12 ΙΔΙΟΙ): {motor['model']} (48V)")
-print("=" * 68)
-print(f"Μάζα μοντέλου: {M_SIM_TOTAL:.1f} kg | Μειωτήρας: i = {I_GEARBOX:.0f}:1 (η = {ETA_GEARBOX*100:.0f}%)\n")
+print("\n" + "=" * 76)
+print("  ΕΠΙΛΕΓΜΕΝΟΙ ΚΙΝΗΤΗΡΕΣ (ΕΝΙΑΙΑ ΣΕΙΡΑ TQ-RoboDrive ILM, 48V)")
+print("=" * 76)
+print(f"Μάζα μοντέλου: {M_SIM_TOTAL:.1f} kg | Διάρκεια ζωής: L_h = {L_H_TOTAL:,.0f} h")
+print(f"  • Ισχίο K1 & K2 (8 τεμ.) : {motor_hip['model']} (i = {I_GEARBOX[0]:.3f}, η = {ETA_GEARBOX[0]*100:.2f}%)")
+print(f"  • Γόνατο K3     (4 τεμ.) : {motor_knee['model']} (i = {I_GEARBOX[2]:.3f}, η = {ETA_GEARBOX[2]*100:.2f}%)\n")
 
-print(f"{'Άρθρωση':<12s} | {'Tm,rms [Nm]':>11s} | {'Tm,pk [Nm]':>10s} | {'n_max [rpm]':>11s} | {'Θερμ. @30°C':>11s}")
-print("-" * 68)
+print(f"{'Άρθρωση':<10s} | {'Μοντέλο':<11s} | {'Tm,rms [Nm]':>11s} | {'Tm,pk [Nm]':>10s} | {'n_max [rpm]':>11s} | {'Θερμ. @30°C':>11s}")
+print("-" * 76)
 for j in range(3):
-    print(f"{JOINTS[j]:<12s} | {T_m_rms[j]:11.2f} | {T_m_peak[j]:10.2f} | {n_m_max[j]:11.0f} | {T_winding[j]:9.1f} °C")
-print("-" * 68)
+    short_name = motors[j]['model'].replace('TQ-RoboDrive ', '')
+    print(f"{JOINTS[j]:<10s} | {short_name:<11s} | {T_m_rms[j]:11.2f} | {T_m_peak[j]:10.2f} | {n_m_max[j]:11.0f} | {T_winding[j]:9.1f} °C")
+print("-" * 76)
 
-print(f"\nΣυντελεστές Ασφαλείας (στη δυσμενέστερη άρθρωση {JOINTS[crit_j]}):")
-print(f"  • Συνεχής Ροπή (Tr = {motor['Tr']:.2f} Nm)   : SF = {motor['Tr']/T_rms_design:.2f}")
-print(f"  • Ροπή Αιχμής  (Tmax = {motor['Tmax']:.2f} Nm) : SF = {motor['Tmax']/T_peak_design:.2f}")
-print(f"  • Στροφές      (nmax = {motor['nmax']:.0f} rpm): SF = {motor['nmax']/n_max_design:.2f}")
+print("\nΣυντελεστές Ασφαλείας ανά Άρθρωση (Συνεχής Ροπή / Αιχμή / Στροφές):")
+for j in range(3):
+    sf_rms = motors[j]['Tr'] / T_m_rms[j]
+    sf_pk = motors[j]['Tmax'] / T_m_peak[j]
+    sf_sp = f"{motors[j]['nmax'] / n_m_max[j]:.2f}" if n_m_max[j] > 0 else "∞"
+    print(f"  • {JOINTS[j]}: SF_rms = {sf_rms:.2f} | SF_peak = {sf_pk:.2f} | SF_speed = {sf_sp}")
 
-print(f"\nΔιαστάσεις & Μάζα (για σχεδιασμό μειωτήρα/περιβλήματος):")
-print(f"  • Διάμετρος στάτη / οπής ρότορα : Ø{motor['Dout']} mm / Ø{motor['Din']} mm")
-print(f"  • Αξονικό μήκος / Μάζα ανά κιν. : {motor['Lax']} mm / {motor['mass']:.2f} kg (12 κιν.: {12*motor['mass']:.2f} kg)")
+print("\nΔιαστάσεις & Μάζα (για σχεδιασμό μειωτήρα/περιβλήματος):")
+print(f"  • {motor_hip['model']} (x8)  : Ø{motor_hip['Dout']} / Ø{motor_hip['Din']} mm, L = {motor_hip['Lax']} mm, m = {motor_hip['mass']:.2f} kg")
+print(f"  • {motor_knee['model']} (x4) : Ø{motor_knee['Dout']} / Ø{motor_knee['Din']} mm, L = {motor_knee['Lax']} mm, m = {motor_knee['mass']:.2f} kg")
+print(f"  • Συνολική μάζα 12 κινητήρων     : {m_motors_12:.2f} kg")
 
-print(f"\nΕνέργεια & Περιβάλλον CERN LHC:")
-print(f"  • Μέση ισχύς (12 κιν. + ηλ/νικά): {P_total_avg:.1f} W")
-print(f"  • Μπαταρία για 180 min          : {E_batt_Wh:.0f} Wh ({E_batt_Wh/U_BUS:.1f} Ah @48V, ~{m_batt_kg:.1f} kg)")
-print("  • Ψύξη & Ακτινοβολία            : Παθητική ψύξη (IP65, χωρίς ανεμιστήρα),")
-print("                                    εποξειδική μόνωση (χωρίς PTFE), Resolver/Hall.")
-print("=" * 68)
+print("\nΕνέργεια & Περιβάλλον CERN LHC:")
+print(f"  • Μέση ισχύς (12 κιν. + ηλ/νικά) : {P_total_avg:.1f} W")
+print(f"  • Μπαταρία για 180 min           : {E_batt_Wh:.0f} Wh ({E_batt_Wh/U_BUS:.1f} Ah @48V, ~{m_batt_kg:.1f} kg)")
+print("  • Ψύξη & Ακτινοβολία             : Παθητική ψύξη (IP65, χωρίς ανεμιστήρα),")
+print("                                     εποξειδική μόνωση (χωρίς PTFE), Resolver/Hall.")
+print("=" * 76)
 
 
 plt.rcParams['font.size'] = 10
 
-fig1, ax1 = plt.subplots(figsize=(8.5, 5.2), facecolor='w')
+for m_sel, j_indices, title_lbl in [
+    (motor_hip, [0, 1], f"Φάκελος Λειτουργίας Ισχίου (K1 & K2): {motor_hip['model']} (48 V)"),
+    (motor_knee, [2], f"Φάκελος Λειτουργίας Γονάτου (K3): {motor_knee['model']} (48 V)")
+]:
+    fig, ax = plt.subplots(figsize=(8.0, 5.0), facecolor='w')
+    n_vec = np.linspace(0, m_sel['nmax'], 200)
+    ke = (2.0 / np.sqrt(3.0)) * m_sel['kT']
+    I_lim = np.maximum(0.0, (U_BUS - ke * (n_vec * 2 * np.pi / 60.0)) / ((np.sqrt(3.0) / 2.0) * m_sel['RTT']))
+    T_lim = np.minimum(m_sel['Tmax'], m_sel['kT'] * I_lim)
 
-n_vec = np.linspace(0, motor['nmax'], 200)
-ke = (2.0 / np.sqrt(3.0)) * motor['kT']
-I_lim = np.maximum(0.0, (U_BUS - ke * (n_vec * 2 * np.pi / 60.0)) / ((np.sqrt(3.0) / 2.0) * motor['RTT']))
-T_lim = np.minimum(motor['Tmax'], motor['kT'] * I_lim)
+    ax.fill_between(n_vec, 0, np.minimum(m_sel['Tr'], T_lim), color='#d4edda', alpha=0.7, label='Ζώνη Συνεχούς Λειτουργίας')
+    ax.fill_between(n_vec, np.minimum(m_sel['Tr'], T_lim), T_lim, color='#cce5ff', alpha=0.6, label='Ζώνη Στιγμιαίας Αιχμής (48 V)')
+    ax.plot(n_vec, T_lim, color='#004085', linewidth=2.0)
+    ax.axhline(m_sel['Tr'], color='#155724', linestyle='--', linewidth=1.8)
 
-ax1.fill_between(n_vec, 0, np.minimum(motor['Tr'], T_lim), color='#d4edda', alpha=0.7, label='Ζώνη Συνεχούς Λειτουργίας (Ασφαλής Θερμικά)')
-ax1.fill_between(n_vec, np.minimum(motor['Tr'], T_lim), T_lim, color='#cce5ff', alpha=0.6, label='Ζώνη Στιγμιαίας Αιχμής (48 V)')
-ax1.plot(n_vec, T_lim, color='#004085', linewidth=2.2)
-ax1.axhline(motor['Tr'], color='#155724', linestyle='--', linewidth=1.8)
+    ax.scatter(n_m_rms[j_indices], T_m_rms[j_indices], color='#155724', s=80, zorder=5, label='Απαίτηση RMS')
+    ax.scatter(n_m_max[j_indices], T_m_peak[j_indices], color='#c82333', marker='^', s=95, zorder=5, label='Απαίτηση Peak')
 
-ax1.scatter(n_m_rms, T_m_rms, color='#155724', s=80, zorder=5, label='Απαίτηση Συνεχούς Λειτουργίας (RMS)')
-ax1.scatter(n_m_max, T_m_peak, color='#c82333', marker='^', s=95, zorder=5, label='Απαίτηση Μέγιστης Αιχμής (Peak)')
+    for j in j_indices:
+        ax.annotate(f"K{j+1}", (n_m_rms[j], T_m_rms[j]), xytext=(8, 6), textcoords='offset points', fontweight='bold', color='#155724')
+        ax.annotate(f"K{j+1}", (n_m_max[j], T_m_peak[j]), xytext=(8, 4), textcoords='offset points', fontweight='bold', color='#c82333')
 
-for j in range(3):
-    ax1.annotate(f"K{j+1}", (n_m_rms[j], T_m_rms[j]), xytext=(8, 6), textcoords='offset points', fontweight='bold', color='#155724')
-    ax1.annotate(f"K{j+1}", (n_m_max[j], T_m_peak[j]), xytext=(8, 4), textcoords='offset points', fontweight='bold', color='#c82333')
-
-ax1.set_title(f"Έλεγχος Λειτουργίας Κινητήρα: {motor['model']}", fontweight='bold')
-ax1.set_xlabel('Στροφές Κινητήρα [rpm]', fontweight='bold')
-ax1.set_ylabel('Ροπή Κινητήρα [Nm]', fontweight='bold')
-ax1.set_xlim(0, motor['nmax'] * 1.08)
-ax1.set_ylim(0, motor['Tmax'] * 1.15)
-ax1.grid(True, linestyle=':', alpha=0.5)
-ax1.legend(loc='upper right', frameon=True)
-fig1.tight_layout()
+    ax.set_title(title_lbl, fontweight='bold')
+    ax.set_xlabel('Στροφές Κινητήρα [rpm]', fontweight='bold')
+    ax.set_ylabel('Ροπή Κινητήρα [Nm]', fontweight='bold')
+    ax.set_xlim(0, m_sel['nmax'] * 1.08)
+    ax.set_ylim(0, m_sel['Tmax'] * 1.15)
+    ax.grid(True, linestyle=':', alpha=0.5)
+    ax.legend(loc='upper right', fontsize=8.5, frameon=True)
+    fig.tight_layout()
 
 
-fig2, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(10, 4.6), facecolor='w')
+x = np.arange(3)
+w = 0.35
+Tr_limits = np.array([m['Tr'] for m in motors])
+Tmax_limits = np.array([m['Tmax'] for m in motors])
 
-bars1 = ax_l.bar(JOINTS, T_m_rms, color=['#5bc0de', '#337ab7', '#025aa5'], width=0.5)
-ax_l.axhline(motor['Tr'], color='#c82333', linestyle='--', linewidth=2.0, label=f"Όριο Κινητήρα: {motor['Tr']:.2f} Nm")
-ax_l.set_title('Συνεχής Ροπή (Mission RMS)', fontweight='bold')
+fig3, ax_l = plt.subplots(figsize=(7.5, 4.8), facecolor='w')
+b1_req = ax_l.bar(x - w/2, T_m_rms, width=w, color='#337ab7', label='Απαίτηση (Mission RMS)')
+b1_lim = ax_l.bar(x + w/2, Tr_limits, width=w, color='#a8d5ba', edgecolor='#155724', label='Όριο Κινητήρα (Tr)')
+ax_l.set_xticks(x)
+ax_l.set_xticklabels(JOINTS, fontweight='bold')
+ax_l.set_title('Συνεχής Ροπή (Mission RMS vs Tr)', fontweight='bold')
 ax_l.set_ylabel('Ροπή στον Άξονα Κινητήρα [Nm]', fontweight='bold')
-ax_l.set_ylim(0, motor['Tr'] * 1.25)
+ax_l.set_ylim(0, np.max(Tr_limits) * 1.22)
 ax_l.grid(True, axis='y', linestyle=':', alpha=0.5)
-ax_l.legend(loc='upper left')
-for bar in bars1:
-    h = bar.get_height()
-    ax_l.text(bar.get_x() + bar.get_width()/2, h + 0.07, f"{h:.2f} Nm", ha='center', fontweight='bold')
+ax_l.legend(loc='upper left', fontsize=8.5)
+for bars in (b1_req, b1_lim):
+    for bar in bars:
+        h = bar.get_height()
+        ax_l.text(bar.get_x() + bar.get_width()/2, h + 0.08, f"{h:.2f}", ha='center', fontsize=8.5, fontweight='bold')
+fig3.tight_layout()
 
-bars2 = ax_r.bar(JOINTS, T_m_peak, color=['#f0ad4e', '#ec971f', '#d9534f'], width=0.5)
-ax_r.axhline(motor['Tmax'], color='#c82333', linestyle='--', linewidth=2.0, label=f"Όριο Κινητήρα: {motor['Tmax']:.2f} Nm")
-ax_r.set_title('Μέγιστη Ροπή Αιχμής (Global Peak)', fontweight='bold')
+fig4, ax_r = plt.subplots(figsize=(7.5, 4.8), facecolor='w')
+b2_req = ax_r.bar(x - w/2, T_m_peak, width=w, color='#d9534f', label='Απαίτηση (Global Peak)')
+b2_lim = ax_r.bar(x + w/2, Tmax_limits, width=w, color='#f8d7da', edgecolor='#c82333', label='Όριο Κινητήρα (Tmax)')
+ax_r.set_xticks(x)
+ax_r.set_xticklabels(JOINTS, fontweight='bold')
+ax_r.set_title('Μέγιστη Ροπή Αιχμής (Peak vs Tmax)', fontweight='bold')
 ax_r.set_ylabel('Ροπή στον Άξονα Κινητήρα [Nm]', fontweight='bold')
-ax_r.set_ylim(0, motor['Tmax'] * 1.25)
+ax_r.set_ylim(0, np.max(Tmax_limits) * 1.22)
 ax_r.grid(True, axis='y', linestyle=':', alpha=0.5)
-ax_r.legend(loc='upper left')
-for bar in bars2:
-    h = bar.get_height()
-    ax_r.text(bar.get_x() + bar.get_width()/2, h + 0.20, f"{h:.2f} Nm", ha='center', fontweight='bold')
-
-fig2.suptitle(f"Περιθώρια Ασφαλείας Κινητήρα ({motor['model']})", fontweight='bold', fontsize=12)
-fig2.tight_layout()
+ax_r.legend(loc='upper left', fontsize=8.5)
+for bars in (b2_req, b2_lim):
+    for bar in bars:
+        h = bar.get_height()
+        ax_r.text(bar.get_x() + bar.get_width()/2, h + 0.25, f"{h:.2f}", ha='center', fontsize=8.5, fontweight='bold')
+fig4.tight_layout()
 
 plt.show()
