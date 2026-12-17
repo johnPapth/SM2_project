@@ -1,261 +1,224 @@
+# ΥΠΟΛΟΓΙΣΜΟΙ ΚΑΙ ΕΠΙΛΟΓΗ ΗΛΕΚΤΡΟΚΙΝΗΤΗΡΩΝ
+
+import sys
+from pathlib import Path
 import numpy as np
-import scipy.io as sio
 import matplotlib.pyplot as plt
 
-# ========================================================================
-#  ΕΘΝΙΚΟ ΜΕΤΣΟΒΙΟ ΠΟΛΥΤΕΧΝΕΙΟ - ΣΧΟΛΗ ΜΗΧΑΝΟΛΟΓΩΝ ΜΗΧΑΝΙΚΩΝ
-#  ΣΤΟΙΧΕΙΑ ΜΗΧΑΝΩΝ ΙΙ - ΥΠΟΛΟΓΙΣΤΙΚΟ ΘΕΜΑ (ΑΚ. ΕΤΟΣ 2026-2027)
-#  ΥΠΟΣΥΣΤΗΜΑ: ΕΠΙΛΟΓΗ & ΕΛΕΓΧΟΣ ΗΛΕΚΤΡΟΚΙΝΗΤΗΡΩΝ ΑΡΘΡΩΣΕΩΝ (K1, K2, K3)
-#  Εφαρμογή: Τετράποδο Ρομπότ Επιθεώρησης LHC (CERN)
-# ========================================================================
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-# %% 1. INPUTS (τζον και πογιας)
-m_robot = 45.0
-m_payload = 10.0
-m_total = m_robot + m_payload
-v_walk_max = 0.75
-h_step = 0.200
-slope_deg = 15.0
-t_mission_min = 180
-missions_per_day = 2
-service_years = 5
-U_bus = 48.0
+from dynamic_analysis.scenarios import trot_walk, trot_walk_incline, elevation, staircase
 
-joint_names = [
-    'K1 - HAA (Ισχίο Πλευρικά)',
-    'K2 - HFE (Ισχίο Μπρος/Πίσω)',
-    'K3 - KFE (Γόνατο)'
+
+M_SIM_TOTAL = 39.8
+U_BUS = 48.0
+T_AMB_MAX = 30.0
+T_WINDING_MAX = 120.0
+T_MISSION_HOURS = 3.0
+
+I_GEARBOX = 18.0
+ETA_GEARBOX = 0.90
+
+DUTY_WEIGHTS = {
+    'trot_walk': 0.65,
+    'trot_walk_incline': 0.15,
+    'staircase': 0.05,
+    'elevation': 0.05,
+    'static_inspect': 0.10
+}
+
+SF_MIN = 1.15
+JOINTS = ['K1 (HAA)', 'K2 (HFE)', 'K3 (KFE)']
+
+
+sim_data = {
+    'trot_walk': trot_walk(),
+    'trot_walk_incline': trot_walk_incline(),
+    'elevation': elevation(),
+    'staircase': staircase()
+}
+
+scen_T_rms = {}
+scen_T_peak = {}
+scen_n_max = {}
+scen_n_rms = {}
+scen_P_avg = {}
+
+for name, res in sim_data.items():
+    taus = res.taus
+    omegas_rad = res.thetas_dot
+    omegas_rpm = np.abs(omegas_rad) * (30.0 / np.pi)
+    power = np.abs(taus * omegas_rad)
+
+    t_rms, t_pk, n_mx, n_rm, p_av = np.zeros(3), np.zeros(3), np.zeros(3), np.zeros(3), np.zeros(3)
+    for j in range(3):
+        rms_legs = np.sqrt(np.mean(taus[:, :, j] ** 2, axis=0))
+        worst_leg = int(np.argmax(rms_legs))
+
+        t_rms[j] = rms_legs[worst_leg]
+        t_pk[j] = np.max(np.abs(taus[:, :, j]))
+        n_mx[j] = np.max(omegas_rpm[:, :, j])
+        n_rm[j] = np.sqrt(np.mean(omegas_rpm[:, worst_leg, j] ** 2))
+        p_av[j] = np.mean(power[:, worst_leg, j])
+
+    scen_T_rms[name] = t_rms
+    scen_T_peak[name] = t_pk
+    scen_n_max[name] = n_mx
+    scen_n_rms[name] = n_rm
+    scen_P_avg[name] = p_av
+
+T_static = np.max(np.abs(sim_data['elevation'].taus[-1, :, :]), axis=0)
+
+T_out_rms = np.sqrt(
+    DUTY_WEIGHTS['trot_walk'] * scen_T_rms['trot_walk'] ** 2
+    + DUTY_WEIGHTS['trot_walk_incline'] * scen_T_rms['trot_walk_incline'] ** 2
+    + DUTY_WEIGHTS['staircase'] * scen_T_rms['staircase'] ** 2
+    + DUTY_WEIGHTS['elevation'] * scen_T_rms['elevation'] ** 2
+    + DUTY_WEIGHTS['static_inspect'] * T_static ** 2
+)
+T_out_peak = np.max(list(scen_T_peak.values()), axis=0)
+n_out_max = np.max(list(scen_n_max.values()), axis=0)
+n_out_rms = np.sqrt(sum(DUTY_WEIGHTS[s] * scen_n_rms[s] ** 2 for s in sim_data))
+P_out_avg = sum(DUTY_WEIGHTS[s] * scen_P_avg[s] for s in sim_data)
+
+
+T_m_rms = T_out_rms / (I_GEARBOX * ETA_GEARBOX)
+T_m_peak = T_out_peak / (I_GEARBOX * ETA_GEARBOX)
+n_m_max = n_out_max * I_GEARBOX
+n_m_rms = n_out_rms * I_GEARBOX
+P_m_avg = P_out_avg / ETA_GEARBOX
+
+crit_j = int(np.argmax(T_m_rms))
+T_rms_design = np.max(T_m_rms)
+T_peak_design = np.max(T_m_peak)
+n_max_design = np.max(n_m_max)
+
+
+MOTOR_CATALOG = [
+    {'model': 'TQ-RoboDrive ILM70x18',  'Pr': 277, 'Tr': 1.25, 'Tmax': 4.15,  'nmax': 2110, 'Ir': 6.7,  'kT': 0.188, 'RTT': 0.520, 'Dout': 70,  'Din': 41, 'Lax': 31.3, 'mass': 0.36, 'J': 0.31e-4, 'R_th': 2.20},
+    {'model': 'TQ-RoboDrive ILM85x13',  'Pr': 443, 'Tr': 1.44, 'Tmax': 4.66,  'nmax': 2938, 'Ir': 10.8, 'kT': 0.134, 'RTT': 0.220, 'Dout': 85,  'Din': 52, 'Lax': 27.3, 'mass': 0.40, 'J': 0.61e-4, 'R_th': 1.95},
+    {'model': 'TQ-RoboDrive ILM85x23',  'Pr': 465, 'Tr': 2.57, 'Tmax': 8.30,  'nmax': 1728, 'Ir': 11.3, 'kT': 0.229, 'RTT': 0.340, 'Dout': 85,  'Din': 52, 'Lax': 37.3, 'mass': 0.62, 'J': 1.05e-4, 'R_th': 1.55},
+    {'model': 'TQ-RoboDrive ILM85x26',  'Pr': 470, 'Tr': 2.90, 'Tmax': 9.37,  'nmax': 1560, 'Ir': 11.5, 'kT': 0.253, 'RTT': 0.320, 'Dout': 85,  'Din': 52, 'Lax': 40.3, 'mass': 0.67, 'J': 1.20e-4, 'R_th': 1.45},
+    {'model': 'TQ-RoboDrive ILM115x25', 'Pr': 570, 'Tr': 3.90, 'Tmax': 12.70, 'nmax': 1400, 'Ir': 14.1, 'kT': 0.281, 'RTT': 0.140, 'Dout': 115, 'Din': 74, 'Lax': 39.5, 'mass': 1.07, 'J': 3.30e-4, 'R_th': 1.15},
+    {'model': 'TQ-RoboDrive ILM115x50', 'Pr': 790, 'Tr': 7.40, 'Tmax': 24.40, 'nmax': 1150, 'Ir': 26.6, 'kT': 0.281, 'RTT': 0.056, 'Dout': 115, 'Din': 74, 'Lax': 64.5, 'mass': 1.94, 'J': 6.60e-4, 'R_th': 0.85},
 ]
 
-# Απαιτούμενη συνεχής (RMS) ροπή στην έξοδο κάθε άρθρωσης [Nm]
-T_out_rms = np.array([14.0, 19.5, 22.0])
+motor = None
+for m in MOTOR_CATALOG:
+    I_rms_test = T_rms_design / m['kT']
+    ke_test = (2.0 / np.sqrt(3.0)) * m['kT']
+    U_req = ke_test * (n_max_design * 2 * np.pi / 60.0) + (np.sqrt(3.0) / 2.0) * I_rms_test * m['RTT']
+    P_loss = 0.75 * (I_rms_test ** 2) * m['RTT'] + 0.03 * m['Pr'] * (n_m_rms[crit_j] / m['nmax'])
+    T_wind = T_AMB_MAX + P_loss * m['R_th']
 
-# Απαιτούμενη μέγιστη ροπή αιχμής (σκαλοπάτι 200mm / κλίση 15°) [Nm]
-T_out_peak = np.array([42.0, 62.0, 72.0])
-
-# Μέγιστες στροφές εξόδου άρθρωσης (για βάδιση έως 0.75 m/s) [rpm]
-n_out_max = np.array([65.0, 110.0, 125.0])
-
-# Ονομαστικές (μέσες) στροφές εξόδου άρθρωσης κατά την επιθεώρηση [rpm]
-n_out_nom = np.array([35.0, 65.0, 75.0])
-
-# --- 1.3 Δεδομένα από Υποσύστημα Πλανητικού Μειωτήρα (M1, M2, M3) ---
-i_gearbox = 10.0         # [-] Λόγος μετάδοσης πλανητικού μειωτήρα
-eta_gearbox = 0.92       # [-] Βαθμός απόδοσης πλανητικού μειωτήρα
-
-# --- 1.4 Επιθυμητοί Συντελεστές Ασφαλείας Επιλογής Κινητήρα ---
-SF_thermal_min = 1.15    # Ελάχιστος συντελεστής συνεχούς (θερμικής) ροπής
-SF_peak_min = 1.15       # Ελάχιστος συντελεστής ροπής αιχμής
-SF_speed_min = 1.15      # Ελάχιστος συντελεστής περιθωρίου στροφών
-standardize_motors = True # True: 12 ίδιοι κινητήρες (βάσει δυσμενέστερου)
-
-# %% 2. ΑΠΑΙΤΗΣΕΙΣ ΣΤΟΝ ΑΞΟΝΑ ΤΟΥ ΚΙΝΗΤΗΡΑ
-T_m_rms_req = T_out_rms / (i_gearbox * eta_gearbox)
-T_m_peak_req = T_out_peak / (i_gearbox * eta_gearbox)
-n_m_max_req = n_out_max * i_gearbox
-n_m_nom_req = n_out_nom * i_gearbox
-
-omega_m_max_req = n_m_max_req * (2 * np.pi / 60.0)
-omega_m_nom_req = n_m_nom_req * (2 * np.pi / 60.0)
-
-P_m_nom_mech = T_m_rms_req * omega_m_nom_req
-P_m_peak_mech = T_m_peak_req * omega_m_max_req
-
-idx_crit_joint = int(np.argmax(T_m_rms_req))
-T_m_rms_design = T_m_rms_req[idx_crit_joint]
-T_m_peak_design = np.max(T_m_peak_req)
-n_m_max_design = np.max(n_m_max_req)
-n_m_nom_design = n_m_nom_req[idx_crit_joint]
-P_m_nom_design = np.max(P_m_nom_mech)
-
-# %% 3. ΒΑΣΗ ΔΕΔΟΜΕΝΩΝ ΕΜΠΟΡΙΚΩΝ FRAMELESS BLDC ΚΙΝΗΤΗΡΩΝ (48 V)
-motor_models = [
-    'TQ-RoboDrive ILM70x18',
-    'TQ-RoboDrive ILM85x13',
-    'TQ-RoboDrive ILM85x23',
-    'TQ-RoboDrive ILM85x26',
-    'TQ-RoboDrive ILM115x25'
-]
-
-# Στήλες: [Ur, Pr, Tr, Tmax, nmax, Ir, kT, RTT, Dout, Din, Lax, mass, J_rotor]
-catalog_data = np.array([
-    [48, 277, 1.25,  4.15, 2110,  6.7, 0.188, 0.520,  70, 41, 31.3, 0.360, 0.31e-4],
-    [48, 443, 1.44,  4.66, 2938, 10.8, 0.134, 0.220,  85, 52, 27.3, 0.400, 0.61e-4],
-    [48, 465, 2.57,  8.30, 1728, 11.3, 0.229, 0.340,  85, 52, 37.3, 0.620, 1.05e-4],
-    [48, 470, 2.90,  9.37, 1560, 11.5, 0.253, 0.320,  85, 52, 40.3, 0.670, 1.20e-4],
-    [48, 570, 3.90, 12.70, 1400, 14.1, 0.281, 0.140, 115, 74, 39.5, 1.070, 3.30e-4]
-])
-
-# %% 4. ΑΛΓΟΡΙΘΜΟΣ ΕΠΙΛΟΓΗΣ & ΗΛΕΚΤΡΟΜΑΓΝΗΤΙΚΟΣ / ΘΕΡΜΙΚΟΣ ΕΛΕΓΧΟΣ
-num_models = catalog_data.shape[0]
-selected_idx = -1
-
-for k in range(num_models):
-    Ur_k = catalog_data[k, 0]
-    Pr_k = catalog_data[k, 1]
-    Tr_k = catalog_data[k, 2]
-    Tmax_k = catalog_data[k, 3]
-    nmax_k = catalog_data[k, 4]
-    kT_k = catalog_data[k, 6]
-    RTT_k = catalog_data[k, 7]
-
-    cond_thermal = (Tr_k >= SF_thermal_min * T_m_rms_design)
-    cond_peak = (Tmax_k >= SF_peak_min * T_m_peak_design)
-    cond_speed = (nmax_k >= SF_speed_min * n_m_max_design)
-
-    ke_k = (2.0 / np.sqrt(3.0)) * kT_k
-    I_rms_test = T_m_rms_design / kT_k
-    omega_max_test = n_m_max_design * (2 * np.pi / 60.0)
-    U_req_max_spd = ke_k * omega_max_test + (np.sqrt(3.0) / 2.0) * I_rms_test * RTT_k
-    cond_voltage = (U_req_max_spd <= U_bus)
-
-    if cond_thermal and cond_peak and cond_speed and cond_voltage:
-        selected_idx = k
+    if (m['Tr'] >= SF_MIN * T_rms_design and
+        m['Tmax'] >= SF_MIN * T_peak_design and
+        m['nmax'] >= SF_MIN * n_max_design and
+        U_req <= U_BUS and
+        T_wind <= T_WINDING_MAX):
+        motor = m
         break
 
-if selected_idx == -1:
-    raise RuntimeError('Κανένας κινητήρας του καταλόγου δεν καλύπτει τις απαιτήσεις.')
+if motor is None:
+    raise RuntimeError("Δεν βρέθηκε κατάλληλος κινητήρας. Αυξήστε το I_GEARBOX.")
 
-# Εξαγωγή παραμέτρων επιλεγμένου κινητήρα
-sel_name = motor_models[selected_idx]
-Ur_sel = catalog_data[selected_idx, 0]
-Pr_sel = catalog_data[selected_idx, 1]
-Tr_sel = catalog_data[selected_idx, 2]
-Tmax_sel = catalog_data[selected_idx, 3]
-nmax_sel = catalog_data[selected_idx, 4]
-Ir_sel = catalog_data[selected_idx, 5]
-kT_sel = catalog_data[selected_idx, 6]
-RTT_sel = catalog_data[selected_idx, 7]
-Dout_sel = catalog_data[selected_idx, 8]
-Din_sel = catalog_data[selected_idx, 9]
-Lax_sel = catalog_data[selected_idx, 10]
-m_motor_sel = catalog_data[selected_idx, 11]
-J_rotor_sel = catalog_data[selected_idx, 12]
+I_rms = T_m_rms / motor['kT']
+I_peak = T_m_peak / motor['kT']
+P_loss_joints = 0.75 * (I_rms ** 2) * motor['RTT'] + 0.03 * motor['Pr'] * (n_m_rms / motor['nmax'])
+T_winding = T_AMB_MAX + P_loss_joints * motor['R_th']
 
-# Υπολογισμός Συντελεστών Ασφαλείας Επιλεγμένου Μοντέλου (στη δυσμενέστερη άρθρωση)
-SF_thermal_actual = Tr_sel / T_m_rms_design
-SF_peak_actual = Tmax_sel / T_m_peak_design
-SF_speed_actual = nmax_sel / n_m_max_design
+P_elec_12 = 4.0 * np.sum(P_m_avg + P_loss_joints)
+P_total_avg = P_elec_12 + 70.0
+E_batt_Wh = (P_total_avg * T_MISSION_HOURS) / 0.85
+m_batt_kg = E_batt_Wh / 180.0
 
-# Απαιτούμενα ρεύματα ανά άρθρωση
-I_rms_joints = T_m_rms_req / kT_sel
-I_peak_joints = T_m_peak_req / kT_sel
 
-# %% 5. ΥΠΟΛΟΓΙΣΜΟΣ ΑΠΩΛΕΙΩΝ, ΑΠΟΔΟΣΗΣ & ΑΥΤΟΝΟΜΙΑΣ (180 MIN ΣΤΟ LHC)
-# Απώλειες χαλκού τριφασικού κινητήρα: P_Cu = (3/4) * I_pk^2 * RTT
-P_cu_joints = 0.75 * (I_rms_joints ** 2) * RTT_sel              # [W] ανά άρθρωση
-P_iron_joints = 0.03 * Pr_sel * (n_m_nom_req / nmax_sel)        # [W] εκτίμηση απωλειών σιδήρου/τριβών
+print("\n" + "=" * 68)
+print(f"  ΕΠΙΛΕΓΜΕΝΟΣ ΚΙΝΗΤΗΡΑΣ (12 ΙΔΙΟΙ): {motor['model']} (48V)")
+print("=" * 68)
+print(f"Μάζα μοντέλου: {M_SIM_TOTAL:.1f} kg | Μειωτήρας: i = {I_GEARBOX:.0f}:1 (η = {ETA_GEARBOX*100:.0f}%)\n")
 
-# Συνολική ηλεκτρική ισχύς ανά άρθρωση (για 1 πόδι) στη μέση λειτουργία [W]
-P_elec_joints_1leg = P_m_nom_mech + P_cu_joints + P_iron_joints
-eta_motor_joints = P_m_nom_mech / P_elec_joints_1leg
-
-# Συνολική ηλεκτρική ισχύς και των 12 κινητήρων (4 πόδια) [W]
-P_elec_12motors_walk = 4.0 * np.sum(P_elec_joints_1leg)
-P_electronics_misc = 65.0  # [W] Αισθητήρες επιθεώρησης, υπολογιστής, drivers
-P_robot_total_avg = P_elec_12motors_walk + P_electronics_misc   # [W]
-
-# Απαιτούμενη ενέργεια μπαταρίας για 180 min (3 ώρες) με περιθώριο 15% (DoD 85%)
-t_mission_hours = t_mission_min / 60.0
-E_mission_Wh = (P_robot_total_avg * t_mission_hours) / 0.85     # [Wh]
-Battery_Cap_Ah = E_mission_Wh / U_bus                           # [Ah] στα 48V
-m_battery_est = E_mission_Wh / 180.0    # [kg] Ειδική ενέργεια Li-Ion ~180 Wh/kg
-m_12motors_total = 12.0 * m_motor_sel   # [kg] Συνολική μάζα 12 κινητήρων
-
-# %% 6. ΕΚΤΥΠΩΣΗ ΑΝΑΛΥΤΙΚΩΝ ΑΠΟΤΕΛΕΣΜΑΤΩΝ (ΣΤΥΛ ΤΕΧΝΙΚΗΣ ΕΚΘΕΣΗΣ ΕΜΠ)
-print('=========================================================================')
-print('  ΑΠΟΤΕΛΕΣΜΑΤΑ ΥΠΟΛΟΓΙΣΜΟΥ & ΕΠΙΛΟΓΗΣ ΗΛΕΚΤΡΟΚΙΝΗΤΗΡΩΝ (K1, K2, K3)')
-print('=========================================================================\n')
-
-print(f'1. ΑΠΑΙΤΗΣΕΙΣ ΣΤΟΝ ΑΞΟΝΑ ΤΟΥ ΚΙΝΗΤΗΡΑ ΑΝΑ ΑΡΘΡΩΣΗ (με i = {i_gearbox:.1f}, η_g = {eta_gearbox*100:.0f}%)')
-print('-------------------------------------------------------------------------')
-print('Άρθρωση                      | Tm,rms [Nm] | Tm,peak [Nm] | n_max [rpm] | P_nom [W]')
-print('-------------------------------------------------------------------------')
+print(f"{'Άρθρωση':<12s} | {'Tm,rms [Nm]':>11s} | {'Tm,pk [Nm]':>10s} | {'n_max [rpm]':>11s} | {'Θερμ. @30°C':>11s}")
+print("-" * 68)
 for j in range(3):
-    print(f'{joint_names[j]:<28s} | {T_m_rms_req[j]:11.2f} | {T_m_peak_req[j]:12.2f} | {n_m_max_req[j]:11.1f} | {P_m_nom_mech[j]:9.1f}')
-print('-------------------------------------------------------------------------')
-print(f'-> Κρίσιμη (δυσμενέστερη) άρθρωση διαστασιολόγησης: {joint_names[idx_crit_joint]}\n')
+    print(f"{JOINTS[j]:<12s} | {T_m_rms[j]:11.2f} | {T_m_peak[j]:10.2f} | {n_m_max[j]:11.0f} | {T_winding[j]:9.1f} °C")
+print("-" * 68)
 
-print('2. ΕΠΙΛΕΓΜΕΝΟ ΜΟΝΤΕΛΟ ΕΜΠΟΡΙΟΥ (ΤΥΠΟΠΟΙΗΣΗ ΚΑΙ ΣΤΙΣ 12 ΑΡΘΡΩΣΕΙΣ)')
-print('-------------------------------------------------------------------------')
-print(f'Κατασκευαστής / Μοντέλο       : {sel_name} (Frameless BLDC Kit)')
-print(f'Ονομαστική Τάση (Ur)          : {Ur_sel:8.1f} V DC')
-print(f'Ονομαστική Ισχύς (Pr)         : {Pr_sel:8.1f} W')
-print(f'Συνεχής Ροπή (Tr)             : {Tr_sel:8.2f} Nm  (Απαιτ: {T_m_rms_design:.2f} Nm -> SF_th = {SF_thermal_actual:.2f})')
-print(f'Μέγιστη Ροπή Αιχμής (Tmax)    : {Tmax_sel:8.2f} Nm  (Απαιτ: {T_m_peak_design:.2f} Nm -> SF_pk = {SF_peak_actual:.2f})')
-print(f'Μέγιστες Στροφές (nmax)       : {nmax_sel:8.0f} rpm (Απαιτ: {n_m_max_design:.0f} rpm -> SF_sp = {SF_speed_actual:.2f})')
-print(f'Σταθερά Ροπής (kT)            : {kT_sel:8.3f} Nm/A')
-print(f'Αντίσταση Ακροδεκτών (RTT)    : {RTT_sel:8.3f} Ohm')
-print(f'Ρεύμα λειτουργίας K3 (rms/pk) : {I_rms_joints[idx_crit_joint]:8.2f} A / {I_peak_joints[idx_crit_joint]:.2f} A (Ονομ. Ir: {Ir_sel:.1f} A)\n')
+print(f"\nΣυντελεστές Ασφαλείας (στη δυσμενέστερη άρθρωση {JOINTS[crit_j]}):")
+print(f"  • Συνεχής Ροπή (Tr = {motor['Tr']:.2f} Nm)   : SF = {motor['Tr']/T_rms_design:.2f}")
+print(f"  • Ροπή Αιχμής  (Tmax = {motor['Tmax']:.2f} Nm) : SF = {motor['Tmax']/T_peak_design:.2f}")
+print(f"  • Στροφές      (nmax = {motor['nmax']:.0f} rpm): SF = {motor['nmax']/n_max_design:.2f}")
 
-print('3. ΓΕΩΜΕΤΡΙΚΑ & ΜΑΖΙΚΑ ΣΤΟΙΧΕΙΑ (ΓΙΑ ΣΧΕΔΙΑΣΜΟ ΜΕΙΩΤΗΡΑ & ΠΕΡΙΒΛΗΜΑΤΟΣ)')
-print('-------------------------------------------------------------------------')
-print(f'Εξωτερική Διάμετρος Στάτη     : {Dout_sel:8.1f} mm')
-print(f'Εσωτερική Διάμετρος Ρότορα    : {Din_sel:8.1f} mm (Hollow Shaft)')
-print(f'Αξονικό Μήκος Κινητήρα        : {Lax_sel:8.1f} mm')
-print(f'Ροπή Αδράνειας Ρότορα         : {J_rotor_sel:8.2e} kg*m^2')
-print(f'Μάζα ανά Κινητήρα             : {m_motor_sel:8.3f} kg (Σύνολο 12 κινητήρων: {m_12motors_total:.2f} kg)\n')
+print(f"\nΔιαστάσεις & Μάζα (για σχεδιασμό μειωτήρα/περιβλήματος):")
+print(f"  • Διάμετρος στάτη / οπής ρότορα : Ø{motor['Dout']} mm / Ø{motor['Din']} mm")
+print(f"  • Αξονικό μήκος / Μάζα ανά κιν. : {motor['Lax']} mm / {motor['mass']:.2f} kg (12 κιν.: {12*motor['mass']:.2f} kg)")
 
-print(f'4. ΕΝΕΡΓΕΙΑΚΟΣ ΕΛΕΓΧΟΣ & ΑΥΤΟΝΟΜΙΑ ΑΠΟΣΤΟΛΗΣ ({t_mission_min} min ΣΤΟ CERN LHC)')
-print('-------------------------------------------------------------------------')
-print(f'Βαθμός Απόδοσης Κινητήρων     : {eta_motor_joints[0]*100:.1f}% (K1), {eta_motor_joints[1]*100:.1f}% (K2), {eta_motor_joints[2]*100:.1f}% (K3)')
-print(f'Μέση Ισχύς 12 Κινητήρων       : {P_elec_12motors_walk:8.1f} W')
-print(f'Συνολική Μέση Ισχύς Ρομπότ    : {P_robot_total_avg:8.1f} W (με ηλεκτρονικά/αισθητήρες)')
-print(f'Απαιτούμενη Ενέργεια Μπαταρίας: {E_mission_Wh:8.1f} Wh ({Battery_Cap_Ah:.1f} Ah @ 48V)')
-print(f'Εκτιμώμενη Μάζα Μπαταρίας     : {m_battery_est:8.2f} kg (Εντός ορίου μάζας ρομπότ {m_robot:.0f} kg)')
-print('=========================================================================')
+print(f"\nΕνέργεια & Περιβάλλον CERN LHC:")
+print(f"  • Μέση ισχύς (12 κιν. + ηλ/νικά): {P_total_avg:.1f} W")
+print(f"  • Μπαταρία για 180 min          : {E_batt_Wh:.0f} Wh ({E_batt_Wh/U_BUS:.1f} Ah @48V, ~{m_batt_kg:.1f} kg)")
+print("  • Ψύξη & Ακτινοβολία            : Παθητική ψύξη (IP65, χωρίς ανεμιστήρα),")
+print("                                    εποξειδική μόνωση (χωρίς PTFE), Resolver/Hall.")
+print("=" * 68)
 
-# %% 7. ΕΞΑΓΩΓΗ ΑΡΧΕΙΟΥ .MAT ΓΙΑ ΤΑ ΥΠΟΛΟΙΠΑ ΜΕΛΗ ΤΗΣ ΟΜΑΔΑΣ
-sio.savemat('motor_selection_data.mat', {
-    'sel_name': sel_name,
-    'Tr_sel': Tr_sel,
-    'Tmax_sel': Tmax_sel,
-    'nmax_sel': nmax_sel,
-    'kT_sel': kT_sel,
-    'RTT_sel': RTT_sel,
-    'Dout_sel': Dout_sel,
-    'Din_sel': Din_sel,
-    'Lax_sel': Lax_sel,
-    'm_motor_sel': m_motor_sel,
-    'J_rotor_sel': J_rotor_sel,
-    'T_m_rms_req': T_m_rms_req,
-    'T_m_peak_req': T_m_peak_req,
-    'n_m_max_req': n_m_max_req
-})
 
-# %% 8. ΓΡΑΦΙΚΗ ΑΠΕΙΚΟΝΙΣΗ ΧΑΡΑΚΤΗΡΙΣΤΙΚΗΣ ΚΑΜΠΥΛΗΣ T-n & ΣΗΜΕΙΩΝ ΛΕΙΤΟΥΡΓΙΑΣ
-fig, ax = plt.subplots(figsize=(9, 6), facecolor='w')
-fig.canvas.manager.set_window_title('Χαρακτηριστική Καμπύλη Επιλεγμένου Κινητήρα')
+plt.rcParams['font.size'] = 10
 
-n_vec = np.linspace(0, nmax_sel, 200)
-omega_vec = n_vec * (2 * np.pi / 60.0)
-ke_sel = (2.0 / np.sqrt(3.0)) * kT_sel
+fig1, ax1 = plt.subplots(figsize=(8.5, 5.2), facecolor='w')
 
-# Όριο ροπής λόγω τάσης 48V (Voltage Limit Line)
-I_max_volt = np.maximum(0.0, (U_bus - ke_sel * omega_vec) / ((np.sqrt(3.0) / 2.0) * RTT_sel))
-T_volt_lim = np.minimum(Tmax_sel, kT_sel * I_max_volt)
+n_vec = np.linspace(0, motor['nmax'], 200)
+ke = (2.0 / np.sqrt(3.0)) * motor['kT']
+I_lim = np.maximum(0.0, (U_BUS - ke * (n_vec * 2 * np.pi / 60.0)) / ((np.sqrt(3.0) / 2.0) * motor['RTT']))
+T_lim = np.minimum(motor['Tmax'], motor['kT'] * I_lim)
 
-ax.plot(n_vec, T_volt_lim, 'b-', linewidth=2.2, label='Όριο Αιχμής (48V)')
-ax.axhline(Tr_sel, color='g', linestyle='--', linewidth=2.0,
-           label=f'Συνεχής Θερμική Ροπή (Tr = {Tr_sel:.2f} Nm)')
+ax1.fill_between(n_vec, 0, np.minimum(motor['Tr'], T_lim), color='#d4edda', alpha=0.7, label='Ζώνη Συνεχούς Λειτουργίας (Ασφαλής Θερμικά)')
+ax1.fill_between(n_vec, np.minimum(motor['Tr'], T_lim), T_lim, color='#cce5ff', alpha=0.6, label='Ζώνη Στιγμιαίας Αιχμής (48 V)')
+ax1.plot(n_vec, T_lim, color='#004085', linewidth=2.2)
+ax1.axhline(motor['Tr'], color='#155724', linestyle='--', linewidth=1.8)
 
-# Σημεία λειτουργίας K1, K2, K3 (RMS & Peak)
-ax.plot(n_m_nom_req, T_m_rms_req, 'ko', markerfacecolor='g', markersize=8,
-        label='Σημεία Συνεχούς Λειτουργίας (K1, K2, K3)')
-ax.plot(n_m_max_req, T_m_peak_req, 'rs', markerfacecolor='r', markersize=8,
-        label='Σημεία Αιχμής (K1, K2, K3)')
+ax1.scatter(n_m_rms, T_m_rms, color='#155724', s=80, zorder=5, label='Απαίτηση Συνεχούς Λειτουργίας (RMS)')
+ax1.scatter(n_m_max, T_m_peak, color='#c82333', marker='^', s=95, zorder=5, label='Απαίτηση Μέγιστης Αιχμής (Peak)')
 
 for j in range(3):
-    ax.text(n_m_nom_req[j] + 25, T_m_rms_req[j], f'K{j+1} (rms)', fontsize=9, fontweight='bold')
-    ax.text(n_m_max_req[j] + 25, T_m_peak_req[j], f'K{j+1} (peak)', fontsize=9, color='r', fontweight='bold')
+    ax1.annotate(f"K{j+1}", (n_m_rms[j], T_m_rms[j]), xytext=(8, 6), textcoords='offset points', fontweight='bold', color='#155724')
+    ax1.annotate(f"K{j+1}", (n_m_max[j], T_m_peak[j]), xytext=(8, 4), textcoords='offset points', fontweight='bold', color='#c82333')
 
-ax.set_xlabel('Ταχύτητα Περιστροφής Κινητήρα n_m [rpm]', fontweight='bold')
-ax.set_ylabel('Ροπή Άξονα Κινητήρα T_m [Nm]', fontweight='bold')
-ax.set_title(f'Καμπύλη Λειτουργίας {sel_name} (U = {U_bus:.0f} V)', fontweight='bold')
-ax.legend(loc='upper right')
-ax.grid(True)
-ax.set_xlim([0, nmax_sel * 1.1])
-ax.set_ylim([0, Tmax_sel * 1.15])
+ax1.set_title(f"Έλεγχος Λειτουργίας Κινητήρα: {motor['model']}", fontweight='bold')
+ax1.set_xlabel('Στροφές Κινητήρα [rpm]', fontweight='bold')
+ax1.set_ylabel('Ροπή Κινητήρα [Nm]', fontweight='bold')
+ax1.set_xlim(0, motor['nmax'] * 1.08)
+ax1.set_ylim(0, motor['Tmax'] * 1.15)
+ax1.grid(True, linestyle=':', alpha=0.5)
+ax1.legend(loc='upper right', frameon=True)
+fig1.tight_layout()
 
-plt.tight_layout()
+
+fig2, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(10, 4.6), facecolor='w')
+
+bars1 = ax_l.bar(JOINTS, T_m_rms, color=['#5bc0de', '#337ab7', '#025aa5'], width=0.5)
+ax_l.axhline(motor['Tr'], color='#c82333', linestyle='--', linewidth=2.0, label=f"Όριο Κινητήρα: {motor['Tr']:.2f} Nm")
+ax_l.set_title('Συνεχής Ροπή (Mission RMS)', fontweight='bold')
+ax_l.set_ylabel('Ροπή στον Άξονα Κινητήρα [Nm]', fontweight='bold')
+ax_l.set_ylim(0, motor['Tr'] * 1.25)
+ax_l.grid(True, axis='y', linestyle=':', alpha=0.5)
+ax_l.legend(loc='upper left')
+for bar in bars1:
+    h = bar.get_height()
+    ax_l.text(bar.get_x() + bar.get_width()/2, h + 0.07, f"{h:.2f} Nm", ha='center', fontweight='bold')
+
+bars2 = ax_r.bar(JOINTS, T_m_peak, color=['#f0ad4e', '#ec971f', '#d9534f'], width=0.5)
+ax_r.axhline(motor['Tmax'], color='#c82333', linestyle='--', linewidth=2.0, label=f"Όριο Κινητήρα: {motor['Tmax']:.2f} Nm")
+ax_r.set_title('Μέγιστη Ροπή Αιχμής (Global Peak)', fontweight='bold')
+ax_r.set_ylabel('Ροπή στον Άξονα Κινητήρα [Nm]', fontweight='bold')
+ax_r.set_ylim(0, motor['Tmax'] * 1.25)
+ax_r.grid(True, axis='y', linestyle=':', alpha=0.5)
+ax_r.legend(loc='upper left')
+for bar in bars2:
+    h = bar.get_height()
+    ax_r.text(bar.get_x() + bar.get_width()/2, h + 0.20, f"{h:.2f} Nm", ha='center', fontweight='bold')
+
+fig2.suptitle(f"Περιθώρια Ασφαλείας Κινητήρα ({motor['model']})", fontweight='bold', fontsize=12)
+fig2.tight_layout()
+
 plt.show()
