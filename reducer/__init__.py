@@ -1,7 +1,13 @@
 import math
+import sys
+from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 from typing import NamedTuple
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 try:
     from dynamic_analysis.scenarios import (
@@ -147,14 +153,14 @@ L_H_TOTAL = 2 * (180.0 / 60.0) * 365 * 5  # 10.950 ώρες λειτουργία
 # Τεχνικά χαρακτηριστικά κινητήρων ανά άρθρωση (από datasheet):
 MOTORS_BY_JOINT = {
     "Hip Abduction/Adduction": MotorSpec(
-        name="TQ-RoboDrive ILM 85x13 (48V)",
-        T_nom=1.65,
-        T_peak=4.70,
-        n_max=3100.0,
-        J_m=0.58e-4,
+        name="TQ-RoboDrive ILM 85x26 (48V)",
+        T_nom=2.90,
+        T_peak=9.37,
+        n_max=1560.0,
+        J_m=1.06e-4,
         D_outer=85.0,
-        L_motor=27.2,
-        d_shaft_m=10.0,
+        L_motor=40.3,
+        d_shaft_m=12.0,
     ),
     "Hip Flexion/Extension": MotorSpec(
         name="TQ-RoboDrive ILM 85x26 (48V)",
@@ -401,6 +407,37 @@ def extract_joint_loads(
         ))
 
     return summaries
+
+
+def _merge_joint_loads_envelope(
+    load_a: JointLoadSummary,
+    load_b: JointLoadSummary,
+    combined_name: str = "Hip Unified (Abduction/Adduction & Flexion/Extension)",
+) -> JointLoadSummary:
+    """
+    Δημιουργεί τον περιβάλλοντα φάκελο φορτίων (worst-case envelope) των 2 πρώτων αρθρώσεων
+    ώστε να σχεδιαστεί ένας κοινός/τυποποιημένος μειωτήρας και για τις δύο.
+    """
+    return JointLoadSummary(
+        joint_idx=load_a.joint_idx,
+        joint_name=combined_name,
+        T_out_peak=max(load_a.T_out_peak, load_b.T_out_peak),
+        T_out_rms_thermal=max(load_a.T_out_rms_thermal, load_b.T_out_rms_thermal),
+        T_out_eq_fatigue=max(load_a.T_out_eq_fatigue, load_b.T_out_eq_fatigue),
+        n_out_max=max(load_a.n_out_max, load_b.n_out_max),
+        n_out_rms=max(load_a.n_out_rms, load_b.n_out_rms),
+        w_out_max=max(load_a.w_out_max, load_b.w_out_max),
+        w_out_rms=max(load_a.w_out_rms, load_b.w_out_rms),
+        T_swing_peak=max(load_a.T_swing_peak, load_b.T_swing_peak),
+        theta_ddot_max=max(load_a.theta_ddot_max, load_b.theta_ddot_max),
+        J_leg=min(load_a.J_leg, load_b.J_leg),
+        F_ext_r=max(load_a.F_ext_r, load_b.F_ext_r),
+        F_ext_a=max(load_a.F_ext_a, load_b.F_ext_a),
+        M_ext=max(load_a.M_ext, load_b.M_ext),
+        t_cycle=load_b.t_cycle,
+        taus_cycle=load_b.taus_cycle,
+        omegas_rpm_cycle=load_b.omegas_rpm_cycle,
+    )
 
 
 # ==============================================================================
@@ -861,11 +898,6 @@ def optimize_joint_reducer(
                 if cand is None:
                     continue
 
-                # Πολυκριτηριακή συνάρτηση κόστους βελτιστοποίησης:
-                # 1. Ελαχιστοποίηση μάζας μειωτήρα [kg]
-                # 2. Αποφυγή προεξοχής διαμέτρου πέρα από τον κινητήρα
-                # 3. Περιορισμός ανηγμένης αδράνειας J_refl / J_leg
-                # 4. Αποφυγή λειτουργίας κινητήρα οριακά στο 99% της ροπής του
                 overhang_mm = max(0.0, (cand.D_ring_out + 2.0 * cand.t_housing + 4.0) - motor.D_outer)
                 motor_load_util = max(cand.T_m_rms / motor.T_nom, cand.T_m_peak / motor.T_peak)
                 inertia_norm = cand.J_refl / loads.J_leg
@@ -884,7 +916,6 @@ def optimize_joint_reducer(
     if best_candidate is None:
         raise RuntimeError(f"Δεν βρέθηκε έγκυρος βέλτιστος μειωτήρας ISO 6336 για το {loads.joint_name}.")
 
-    # Υπολογισμός σύγκρισης πλαστικών (VDI 2736) πάνω στον βέλτιστο λόγο μετάδοσης i*
     plastic_comp = _analyze_plastic_gears_vdi2736(
         T_eq=loads.T_out_eq_fatigue,
         z_S=best_candidate.z_S,
@@ -919,13 +950,21 @@ def size_all_reducers(
     # Συντελεστής εφαρμογής/κρούσης K_A ανά άρθρωση (ISO 6336)
     K_A_by_joint = (1.25, 1.25, 1.30)
 
-    results = []
-    for j in range(3):
-        jname = joint_loads[j].joint_name
-        mot = MOTORS_BY_JOINT[jname]
-        results.append(optimize_joint_reducer(joint_loads[j], K_A_by_joint[j], mot, L_h_total))
+    # 1. Κοινός / Τυποποιημένος μειωτήρας για τις 2 πρώτες αρθρώσεις (Hip Abd/Add & Hip Flex/Ext)
+    hip_envelope = _merge_joint_loads_envelope(joint_loads[0], joint_loads[1])
+    mot_hip = MOTORS_BY_JOINT[joint_loads[0].joint_name]
+    K_A_hip = max(K_A_by_joint[0], K_A_by_joint[1])
+    hip_unified_reducer = optimize_joint_reducer(hip_envelope, K_A_hip, mot_hip, L_h_total)
 
-    return results
+    # Αντιστοίχιση του ίδιου ακριβώς μειωτήρα και στις 2 πρώτες αρθρώσεις
+    res_hip_abd = hip_unified_reducer._replace(loads=joint_loads[0])
+    res_hip_flex = hip_unified_reducer._replace(loads=joint_loads[1])
+
+    # 2. Ανεξάρτητος μειωτήρας για την 3η άρθρωση (Knee Flexion/Extension)
+    mot_knee = MOTORS_BY_JOINT[joint_loads[2].joint_name]
+    res_knee = optimize_joint_reducer(joint_loads[2], K_A_by_joint[2], mot_knee, L_h_total)
+
+    return [res_hip_abd, res_hip_flex, res_knee]
 
 
 # ==============================================================================
@@ -935,10 +974,16 @@ def size_all_reducers(
 def print_full_report(results: list[ReducerDesignResult]) -> None:
     print(f"Συνολικές ώρες λειτουργίας αποστολής (5 έτη): L_h = {L_H_TOTAL:,.0f} h\n")
 
-    for r in results:
+    tags = (
+        "[ΚΟΙΝΟΣ ΜΕΙΩΤΗΡΑΣ ΙΣΧΙΟΥ K1 & K2 - 8 ΤΕΜ.]",
+        "[ΚΟΙΝΟΣ ΜΕΙΩΤΗΡΑΣ ΙΣΧΙΟΥ K1 & K2 - 8 ΤΕΜ.]",
+        "[ΜΕΙΩΤΗΡΑΣ ΓΟΝΑΤΟΥ K3 - 4 ΤΕΜ.]",
+    )
+
+    for idx, r in enumerate(results):
         ld, mot = r.loads, r.motor
         print("=" * 94)
-        print(f"ΒΕΛΤΙΣΤΟΠΟΙΗΜΕΝΗ ΔΙΑΣΤΑΣΙΟΛΟΓΗΣΗ ΜΕΙΩΤΗΡΑ: {ld.joint_name.upper()}")
+        print(f"ΒΕΛΤΙΣΤΟΠΟΙΗΜΕΝΗ ΔΙΑΣΤΑΣΙΟΛΟΓΗΣΗ ΜΕΙΩΤΗΡΑ: {ld.joint_name.upper()} {tags[idx]}")
         print("=" * 94)
 
         print("[1] ΒΕΛΤΙΣΤΟΣ ΛΟΓΟΣ ΜΕΤΑΔΟΣΗΣ, ΦΟΡΤΙΑ ΑΠΟΣΤΟΛΗΣ & ΕΛΕΓΧΟΣ ΚΙΝΗΤΗΡΑ:")
@@ -946,10 +991,10 @@ def print_full_report(results: list[ReducerDesignResult]) -> None:
         print(f"  • Εφικτό Διάστημα Λόγου: i ∈ [{r.i_min_feasible:.2f}, {r.i_max_feasible:.2f}]  -->  Βέλτιστος Λόγος i* = {r.i_ratio:.3f}")
         print(f"  • Βελτιστοποιημένα Δόντια: z_S = {r.z_S}, z_P = {r.z_P}, z_R = {r.z_R} (N_p = {r.N_p} πλανήτες)")
         print(f"  • Αδράνειες: J_leg = {ld.J_leg:.4f} kg*m^2 | J_refl = {r.J_refl:.5f} kg*m^2 ({r.inertia_ratio_pct:.1f}% του J_leg)")
-        print(f"  • Ροπές Εξόδου: T_peak = {ld.T_out_peak:.2f} Nm | T_rms = {ld.T_out_rms_thermal:.2f} Nm | T_eq = {ld.T_out_eq_fatigue:.2f} Nm")
-        print(f"  • Ταχύτητες Εξόδου: n_max = {ld.n_out_max:.1f} RPM ({ld.w_out_max:.2f} rad/s) | n_rms = {ld.n_out_rms:.1f} RPM")
+        print(f"  • Ροπές Άρθρωσης: T_peak = {ld.T_out_peak:.2f} Nm | T_rms = {ld.T_out_rms_thermal:.2f} Nm | T_eq = {ld.T_out_eq_fatigue:.2f} Nm")
+        print(f"  • Ταχύτητες Άρθρωσης: n_max = {ld.n_out_max:.1f} RPM ({ld.w_out_max:.2f} rad/s) | n_rms = {ld.n_out_rms:.1f} RPM")
         print(f"  • Εξωτερικά Φορτία Εδράνου: F_r = {ld.F_ext_r:.1f} N | F_a = {ld.F_ext_a:.1f} N | M_ext = {ld.M_ext:.2f} Nm")
-        print(f"  • Έλεγχος Κινητήρα: T_m,rms = {r.T_m_rms:.2f}/{mot.T_nom:.2f} Nm | T_m,peak = {r.T_m_peak:.2f}/{mot.T_peak:.2f} Nm | n_m,max = {r.n_m_max:.0f}/{mot.n_max:.0f} RPM")
+        print(f"  • Έλεγχος Κινητήρα (Envelope): T_m,rms = {r.T_m_rms:.2f}/{mot.T_nom:.2f} Nm | T_m,peak = {r.T_m_peak:.2f}/{mot.T_peak:.2f} Nm | n_m,max = {r.n_m_max:.0f}/{mot.n_max:.0f} RPM")
 
         print("\n[2] ΕΛΕΓΧΟΙ ΑΝΤΟΧΗΣ ΧΑΛΥΒΑ (ISO 6336) & ΑΠΟΔΟΣΗΣ:")
         print(f"  • Υλικό: {MAT_STEEL['name']} | Module m = {r.m} mm | Πλάτος b = {r.b} mm | Απόδοση η = {r.eta*100:.2f}%")
@@ -979,9 +1024,13 @@ def print_full_report(results: list[ReducerDesignResult]) -> None:
         mb = r.mass_breakdown
         print(f"  • Μάζα 1 Μειωτήρα = {r.mass_reducer:.3f} kg (Ήλιος/Άξ:{mb[0]:.2f}, Πλαν/Πείρ:{mb[1]:.2f}, Στεφ:{mb[2]:.2f}, Αλουμ:{mb[3]:.2f}, Ρουλ:{mb[4]:.2f} kg)\n")
 
-    total_reducers_12 = sum(4.0 * r.mass_reducer for r in results)
+    hip_8_mass = 8.0 * results[0].mass_reducer
+    knee_4_mass = 4.0 * results[2].mass_reducer
+    total_reducers_12 = hip_8_mass + knee_4_mass
 
     print("=" * 94)
+    print(f"ΜΑΖΑ 8x ΚΟΙΝΩΝ ΜΕΙΩΤΗΡΩΝ ΙΣΧΙΟΥ (K1 & K2):          {hip_8_mass:.2f} kg (8 x {results[0].mass_reducer:.3f} kg)")
+    print(f"ΜΑΖΑ 4x ΜΕΙΩΤΗΡΩΝ ΓΟΝΑΤΟΥ (K3):                     {knee_4_mass:.2f} kg (4 x {results[2].mass_reducer:.3f} kg)")
     print(f"ΣΥΝΟΛΙΚΗ ΜΑΖΑ ΚΑΙ ΤΩΝ 12 ΜΕΙΩΤΗΡΩΝ (ΧΑΛΥΒΑΣ 16MnCr5): {total_reducers_12:.2f} kg")
     print("=" * 94)
 
@@ -1035,7 +1084,7 @@ def plot_joint_profiles(results: list[ReducerDesignResult]) -> None:
 def reducer_summary_plots(results: list[ReducerDesignResult]) -> None:
     plot_joint_profiles(results)
 
-    labels = ["Hip Abd/Add", "Hip Flex/Ext", "Knee Flex/Ext"]
+    labels = ["Hip Abd/Add\n(Common)", "Hip Flex/Ext\n(Common)", "Knee Flex/Ext"]
     x = np.arange(len(labels))
     width = 0.25
 
